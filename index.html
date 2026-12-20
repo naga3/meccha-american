@@ -118,6 +118,8 @@ let S = 'title', T = 0, last = 0, hitstop = 0;
 let level = 0, score = 0, shownScore = 0, combo = 0, maxCombo = 0, lives = 1, newRecord = false;
 let best = +(localStorage.getItem('meccha-american-best') || 0);
 let R = null, hover = -1, overAt = 0;
+const CALM = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+let rayAng = 0;
 let shake = 0, flash = 0, flashCol = '255,255,255', gloom = 0, raySpeed = 0.2, rayBoost = 0, hue = 30;
 const parts = [], pops = [], rings = [], jobs = [];
 const later = (ms, fn) => jobs.push({ at: T + ms, fn });
@@ -267,7 +269,7 @@ function resolve(res) {
     later(1000, () => exitRound());
   } else {
     combo = 0; lives--;
-    hitstop = 0.18; flash = 1; flashCol = '120,0,20';
+    hitstop = 0.18; flash = 1; flashCol = '30,8,0';
     shake = 34; gloom = 1;
     darkSplash(x, y, R.cols[res === 'bad' ? R.picked : 1 - R.light]);
     pop(res === 'bad' ? '濃っ!!' : '冷めた!!', L.w / 2, L.popY, 130, { kind: 'bad', life: 1.3 });
@@ -353,7 +355,9 @@ function update(dt) {
   flash = Math.max(0, flash - dt * 4.5);
   gloom = Math.max(0, gloom - dt * 0.9);
   rayBoost *= Math.exp(-dt * 2.5);
-  if (combo >= 10) hue = (hue + dt * 140) % 360;
+  // 18 本の縞: 0.7 rad/s で 1 点を通る縞は 2 本/秒。光の点滅の目安（3 回/秒まで）より下に抑える
+  rayAng += dt * Math.min(CALM ? 0.15 : 0.7, raySpeed + rayBoost * 0.12);
+  if (combo >= 10) hue = (hue + dt * 50) % 360;
   shownScore += (score - shownScore) * Math.min(1, dt * 9);
   if (Math.abs(score - shownScore) < 1) shownScore = score;
 
@@ -417,8 +421,7 @@ function drawBg() {
   ctx.fillRect(0, 0, w, h);
   // 回る集中線
   ctx.save(); ctx.translate(cx, cy);
-  const rot = tm * (raySpeed + rayBoost * 0.25) + rayBoost * 0.1;
-  ctx.rotate(rot);
+  ctx.rotate(rayAng);
   const n = 18, R0 = Math.hypot(w, h);
   ctx.fillStyle = `hsl(${(hh + 30) % 360},100%,62%)`;
   for (let i = 0; i < n; i++) {
@@ -730,7 +733,7 @@ function drawHud() {
     const bw = w * (L.portrait ? 0.86 : 0.6), bx = (w - bw) / 2, by = L.timerY, bh = 26;
     ctx.save();
     ctx.fillStyle = 'rgba(30,0,10,0.55)'; rrect(bx - 5, by - 5, bw + 10, bh + 10, 18); ctx.fill();
-    const col = left > 0.5 ? '#5cff6a' : left > 0.25 ? '#ffd400' : (Math.floor(T / 80) % 2 ? '#ff2040' : '#ffffff');
+    const col = left > 0.5 ? '#5cff6a' : left > 0.25 ? '#ffd400' : (Math.floor(T / 250) % 2 ? '#ff2040' : '#ff8a3a');
     if (left > 0) { ctx.fillStyle = col; rrect(bx, by, Math.max(bh, bw * left), bh, 13); ctx.fill(); }
     ctx.fillStyle = 'rgba(255,255,255,0.45)'; rrect(bx + 6, by + 4, Math.max(0, bw * left - 12), 7, 4); ctx.fill();
     ctx.restore();
@@ -779,7 +782,7 @@ function draw() {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   drawBg();
   let sx = 0, sy = 0;
-  if (shake) { sx = rnd(-shake, shake); sy = rnd(-shake, shake); }
+  if (shake) { const k = CALM ? 0.25 : 1; sx = rnd(-shake, shake) * k; sy = rnd(-shake, shake) * k; }
   ctx.setTransform(DPR * SC, 0, 0, DPR * SC, DPR * (OX + sx), DPR * (OY + sy));
 
   drawTable();
@@ -806,7 +809,8 @@ function draw() {
   if (gloom > 0) { ctx.fillStyle = `rgba(30,5,0,${gloom * 0.45})`; ctx.fillRect(0, 0, CW, CH); }
   if (flash > 0) {
     // 決めのコマは強く、あとは早めに抜く
-    ctx.fillStyle = `rgba(${flashCol},${flash > 0.85 ? 0.9 : flash * 0.5})`; ctx.fillRect(0, 0, CW, CH);
+    // 画面全体を光らせるのは 1 回の出来事につき 1 回だけ。強さは半分ほどに抑える
+    if (!CALM) { ctx.fillStyle = `rgba(${flashCol},${flash > 0.85 ? 0.55 : flash * 0.35})`; ctx.fillRect(0, 0, CW, CH); }
   }
 }
 
