@@ -115,7 +115,7 @@ const SFX = {
 
 // ---------- 状態 ----------
 let S = 'title', T = 0, last = 0, hitstop = 0;
-let level = 0, score = 0, shownScore = 0, combo = 0, maxCombo = 0, lives = 3, newRecord = false;
+let level = 0, score = 0, shownScore = 0, combo = 0, maxCombo = 0, lives = 1, newRecord = false;
 let best = +(localStorage.getItem('meccha-american-best') || 0);
 let R = null, hover = -1, overAt = 0;
 let shake = 0, flash = 0, flashCol = '255,255,255', gloom = 0, raySpeed = 0.2, rayBoost = 0, hue = 30;
@@ -187,7 +187,7 @@ function pop(txt, x, y, size, o = {}) {
 // ---------- 進行 ----------
 function startGame() {
   audioInit();
-  level = 0; score = 0; shownScore = 0; combo = 0; maxCombo = 0; lives = 3; newRecord = false;
+  level = 0; score = 0; shownScore = 0; combo = 0; maxCombo = 0; lives = 1; newRecord = false;
   parts.length = 0; pops.length = 0; rings.length = 0; jobs.length = 0;
   gloom = 0; guy.pose = 'idle'; guy.rot = 0; R = null;
   S = 'wait';
@@ -712,17 +712,13 @@ function drawHud() {
   ctx.strokeStyle = '#2a0f06'; ctx.lineWidth = 10; ctx.strokeText(lv, 28, y);
   ctx.fillStyle = '#fff'; ctx.fillText(lv, 28, y);
   ctx.restore();
-  // 残り（カップ）
-  for (let i = 0; i < 3; i++) {
-    const cx = w - 40 - i * 46, on = i < lives;
-    ctx.save(); ctx.translate(cx, y);
-    ctx.lineWidth = 5; ctx.strokeStyle = '#2a0f06';
-    ctx.fillStyle = on ? '#fff' : '#3a1206';
-    ctx.beginPath(); ctx.arc(0, 0, 17, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    if (on) { ctx.fillStyle = coffee(0.7); ctx.beginPath(); ctx.arc(0, 0, 11, 0, Math.PI * 2); ctx.fill(); }
-    else { ctx.strokeStyle = '#ff2040'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(-8, -8); ctx.lineTo(8, 8); ctx.moveTo(8, -8); ctx.lineTo(-8, 8); ctx.stroke(); }
-    ctx.restore();
-  }
+  // ベスト
+  ctx.save();
+  ctx.font = `900 24px ${FONT}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.lineJoin = 'round';
+  const bs = `BEST ${Math.max(best, score)}`;
+  ctx.strokeStyle = '#2a0f06'; ctx.lineWidth = 8; ctx.strokeText(bs, 28, y + 40);
+  ctx.fillStyle = '#ffd400'; ctx.fillText(bs, 28, y + 40);
+  ctx.restore();
   // コンボ
   if (combo >= 3) {
     const b = 1 + Math.sin(T / 70) * 0.06;
