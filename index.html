@@ -1,0 +1,827 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#1a0b05">
+<title>めっちゃアメリカン</title>
+<style>
+html,body{margin:0;height:100%;background:#1a0b05;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+canvas{display:block;position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+'use strict';
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const FONT = '"Hiragino Maru Gothic ProN","Hiragino Sans","Yu Gothic UI","Meiryo","Noto Sans JP",sans-serif';
+
+// ---------- 画面と配置（縦長＝スマホ、横長＝PC） ----------
+let DPR = 1, SC = 1, OX = 0, OY = 0, CW = 0, CH = 0, L = null;
+function layout(portrait) {
+  if (portrait) return {
+    w: 720, h: 1280, portrait: true,
+    cups: [[182, 540], [522, 540]], r: 116,
+    table: [14, 340, 692, 410],
+    guy: [360, 1215], guyS: 1.0,
+    hudY: 80, timerY: 200, popY: 860, subY: 960,
+  };
+  return {
+    w: 1280, h: 800, portrait: false,
+    cups: [[330, 420], [950, 420]], r: 140,
+    table: [90, 230, 1100, 390],
+    guy: [640, 760], guyS: 0.92,
+    hudY: 62, timerY: 150, popY: 290, subY: 370,
+  };
+}
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  CW = innerWidth; CH = innerHeight;
+  cv.width = Math.round(CW * DPR); cv.height = Math.round(CH * DPR);
+  L = layout(CH > CW * 1.05);
+  SC = Math.min(CW / L.w, CH / L.h);
+  OX = (CW - L.w * SC) / 2; OY = (CH - L.h * SC) / 2;
+}
+addEventListener('resize', resize); resize();
+
+// ---------- 小道具 ----------
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = a => a[(Math.random() * a.length) | 0];
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const easeOutBack = t => { const c = 1.9; t -= 1; return 1 + (c + 1) * t * t * t + c * t * t; };
+const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+
+// コーヒーの色。t=0 が濃い、t=1 がうすい
+const STOPS = [[0, 18, 9, 4], [0.35, 62, 32, 13], [0.7, 128, 72, 30], [1, 196, 132, 66]];
+function coffee(t) {
+  for (let i = 1; i < STOPS.length; i++) {
+    if (t <= STOPS[i][0]) {
+      const a = STOPS[i - 1], b = STOPS[i], k = (t - a[0]) / (b[0] - a[0]);
+      return `rgb(${lerp(a[1], b[1], k)},${lerp(a[2], b[2], k)},${lerp(a[3], b[3], k)})`;
+    }
+  }
+  const s = STOPS[STOPS.length - 1]; return `rgb(${s[1]},${s[2]},${s[3]})`;
+}
+
+// ---------- 音 ----------
+let AC = null, master = null, noiseBuf = null;
+function audioInit() {
+  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    master = AC.createGain(); master.gain.value = 0.32; master.connect(AC.destination);
+    noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
+    const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  } catch (e) { AC = null; }
+}
+function tone(f, dur, type = 'square', vol = 0.2, when = 0, slide = 0) {
+  if (!AC) return;
+  const t = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(20, f * slide), t + dur);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.004);
+  g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.03);
+}
+function noise(dur, vol = 0.2, when = 0, freq = 1000, type = 'highpass') {
+  if (!AC) return;
+  const t = AC.currentTime + when, s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
+  s.buffer = noiseBuf; f.type = type; f.frequency.value = freq;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+  s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t + dur + 0.03);
+}
+const SFX = {
+  tap() { tone(1200, 0.05, 'square', 0.12, 0, 0.5); },
+  pop(i) { tone(500 + i * 200, 0.09, 'triangle', 0.18, 0, 2.2); },
+  go() { tone(660, 0.07, 'square', 0.16); tone(990, 0.07, 'square', 0.16, 0.07); tone(1320, 0.22, 'square', 0.16, 0.14); },
+  good(c) {
+    const b = 392 * Math.pow(2, Math.min(c, 18) / 12);
+    [0, 4, 7, 12, 16].forEach((s, i) => tone(b * Math.pow(2, s / 12), 0.16, 'square', 0.13, i * 0.045));
+    tone(b * 2, 0.5, 'triangle', 0.16, 0.22); tone(b * 3, 0.5, 'sine', 0.1, 0.22);
+    noise(0.35, 0.18, 0, 4000);
+    tone(80, 0.25, 'sine', 0.5, 0, 0.4);
+  },
+  big() { [0, 4, 7, 11, 14, 19].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.3, 'square', 0.1, 0.3 + i * 0.06)); },
+  bad() {
+    tone(240, 0.7, 'sawtooth', 0.22, 0, 0.3); tone(120, 0.9, 'square', 0.2, 0.04, 0.4);
+    noise(0.6, 0.35, 0, 300, 'lowpass'); tone(55, 0.5, 'sine', 0.6, 0, 0.5);
+  },
+  tick(hi) { tone(hi ? 1760 : 1320, 0.035, 'square', 0.09); },
+  over() { [0, -3, -7, -12].forEach((s, i) => tone(330 * Math.pow(2, s / 12), 0.35, 'triangle', 0.18, i * 0.18)); },
+  record() { [0, 4, 7, 12, 7, 12, 16, 19, 24].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.14, 'square', 0.11, i * 0.07)); },
+};
+
+// ---------- 状態 ----------
+let S = 'title', T = 0, last = 0, hitstop = 0;
+let level = 0, score = 0, shownScore = 0, combo = 0, maxCombo = 0, lives = 3, newRecord = false;
+let best = +(localStorage.getItem('meccha-american-best') || 0);
+let R = null, hover = -1, overAt = 0;
+let shake = 0, flash = 0, flashCol = '255,255,255', gloom = 0, raySpeed = 0.2, rayBoost = 0, hue = 30;
+const parts = [], pops = [], rings = [], jobs = [];
+const later = (ms, fn) => jobs.push({ at: T + ms, fn });
+const cupFx = [{ sq: 0, jump: 0 }, { sq: 0, jump: 0 }];
+
+const guy = {
+  x: 0, y: 0, rot: 0, lean: 0, armL: 0.25, armR: 0.25, sq: 1, head: 0, jy: 0, vy: 0,
+  pose: 'idle', dir: 0, pt: 0, fallDir: 1, spin: 0,
+};
+
+// ---------- 粒 ----------
+function P(o) {
+  parts.push(Object.assign({ x: 0, y: 0, vx: 0, vy: 0, g: 0, drag: 2, life: 1, t: 0, size: 6, col: '#fff', type: 'dot', rot: 0, vr: 0, add: false }, o));
+}
+const CONF = ['#ff2d6f', '#ffd400', '#00e0ff', '#7cff3a', '#ff7a00', '#b45cff', '#ffffff'];
+function burst(x, y, power) {
+  // 放つ: 白い輪と閃光
+  rings.push({ x, y, r: 20, vr: 1700, w: 26, col: '255,255,255', life: 0.35, t: 0 });
+  rings.push({ x, y, r: 10, vr: 1000, w: 14, col: '255,220,60', life: 0.55, t: 0 });
+  rings.push({ x, y, r: 0, vr: 520, w: 8, col: '255,60,140', life: 0.8, t: 0 });
+  P({ x, y, type: 'glow', size: 260, life: 0.45, col: '255,240,200', add: true, drag: 0 });
+  // 広がる: 火花（速さで伸びる）
+  for (let i = 0; i < 26 + power * 4; i++) {
+    const a = rnd(0, Math.PI * 2), sp = rnd(500, 1500);
+    P({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, drag: 5.5, g: 300, life: rnd(0.25, 0.6), type: 'spark', size: rnd(3, 6), col: pick(['255,255,255', '255,230,120', '255,180,80']), add: true });
+  }
+  // 紙吹雪（上へ、ゆっくり舞い落ちる）
+  for (let i = 0; i < 50 + power * 8; i++) {
+    const a = rnd(-Math.PI * 0.95, -Math.PI * 0.05), sp = rnd(400, 1300);
+    P({ x: x + rnd(-30, 30), y: y + rnd(-20, 20), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, drag: 2.6, g: 700, life: rnd(1.4, 2.8), type: 'conf', size: rnd(9, 17), col: pick(CONF), rot: rnd(0, 6), vr: rnd(-14, 14) });
+  }
+  // コーヒーのしぶき
+  for (let i = 0; i < 18; i++) {
+    const a = rnd(-Math.PI, 0), sp = rnd(300, 800);
+    P({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, drag: 1.5, g: 1500, life: rnd(0.6, 1.1), type: 'drop', size: rnd(5, 11), col: R ? R.cols[R.light] : '#a06030' });
+  }
+  // 残る: きらめき
+  for (let i = 0; i < 14; i++) {
+    later(rnd(80, 700), () => P({ x: x + rnd(-200, 200), y: y + rnd(-200, 120), life: rnd(0.4, 0.9), type: 'star', size: rnd(10, 26), col: '255,255,255', add: true, drag: 0 }));
+  }
+  // 湯気
+  for (let i = 0; i < 10; i++) {
+    P({ x: x + rnd(-50, 50), y: y + rnd(-30, 10), vx: rnd(-60, 60), vy: rnd(-160, -60), drag: 1.2, life: rnd(1.2, 2.2), type: 'steam', size: rnd(30, 60) });
+  }
+}
+function darkSplash(x, y, col) {
+  rings.push({ x, y, r: 10, vr: 1100, w: 30, col: '40,10,0', life: 0.5, t: 0 });
+  for (let i = 0; i < 46; i++) {
+    const a = rnd(-Math.PI * 1.1, 0.1), sp = rnd(300, 1300);
+    P({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, drag: 1.4, g: 1900, life: rnd(0.8, 1.6), type: 'drop', size: rnd(6, 16), col });
+  }
+  for (let i = 0; i < 8; i++) {
+    P({ x: x + rnd(-40, 40), y, vx: rnd(-80, 80), vy: rnd(-200, -80), drag: 1, life: rnd(1.5, 2.5), type: 'smoke', size: rnd(40, 80) });
+  }
+}
+function sweat() {
+  const hx = guy.x, hy = guy.y - 235 * L.guyS;
+  const a = rnd(-Math.PI * 0.9, -Math.PI * 0.1);
+  P({ x: hx + Math.cos(a) * 70, y: hy + Math.sin(a) * 70, vx: Math.cos(a) * 260, vy: Math.sin(a) * 260, g: 1200, drag: 1, life: 0.5, type: 'sweat', size: 7, col: '#bfefff' });
+}
+
+// ---------- 文字のポップ ----------
+function pop(txt, x, y, size, o = {}) {
+  pops.push(Object.assign({ txt, x, y, size, t: 0, life: 1.4, kind: 'rainbow', slam: true }, o));
+}
+
+// ---------- 進行 ----------
+function startGame() {
+  audioInit();
+  level = 0; score = 0; shownScore = 0; combo = 0; maxCombo = 0; lives = 3; newRecord = false;
+  parts.length = 0; pops.length = 0; rings.length = 0; jobs.length = 0;
+  gloom = 0; guy.pose = 'idle'; guy.rot = 0; R = null;
+  S = 'wait';
+  pop('いくぞ!!', L.w / 2, L.popY, 110, { life: 0.9 });
+  SFX.go(); shake = 10; flash = 0.6; flashCol = '255,255,255';
+  later(650, newRound);
+}
+function newRound() {
+  level++;
+  const d = Math.max(0.008, 0.42 * Math.pow(0.86, level - 1));
+  const base = rnd(0.04, 0.96 - d);
+  const light = Math.random() < 0.5 ? 0 : 1;
+  const tt = [base, base]; tt[light] = base + d;
+  R = {
+    tt, cols: tt.map(coffee), light, d,
+    t0: T, wait: 380, limit: Math.max(1400, 4600 - (level - 1) * 150),
+    picked: -1, res: null, rt: 0,
+    shade: level >= 10 ? (Math.random() < 0.5 ? -1 : 1) * Math.min(0.16, 0.05 + (level - 10) * 0.01) : 0,
+    move: level >= 7 ? Math.min(1, (level - 6) * 0.12) : 0,
+    swirl: level >= 15 ? Math.min(1, (level - 14) * 0.15) : 0,
+    lastTick: 0,
+  };
+  S = 'play';
+  guy.pose = guy.pose === 'fail' ? 'getup' : 'think'; guy.pt = T;
+  SFX.pop(0); later(70, () => SFX.pop(1));
+  if (level > 1 && level % 5 === 1) {
+    pop(`LEVEL ${level}`, L.w / 2, L.popY, 96, { life: 1.0, kind: 'gold' });
+    rayBoost = 3;
+  }
+}
+function cupPos(i) {
+  const [bx, by] = L.cups[i];
+  if (!R || R.move === 0) return [bx, by];
+  const tm = (T - R.t0) / 1000;
+  const cx = (L.cups[0][0] + L.cups[1][0]) / 2, half = (L.cups[1][0] - L.cups[0][0]) / 2;
+  if (R.swirl > 0) {
+    const a = tm * (0.6 + R.swirl * 1.3) + (i ? Math.PI : 0);
+    const k = Math.min(1, tm * 1.5);
+    return [lerp(bx, cx - Math.cos(a) * half, k), lerp(by, by + Math.sin(a) * 60 * L.r / 130, k)];
+  }
+  return [bx + Math.sin(tm * 2.3 + i * 2) * 30 * R.move, by + Math.sin(tm * 3.1 + i) * 22 * R.move];
+}
+function choose(i) {
+  if (S !== 'play' || R.picked >= 0) return;
+  if (T - R.t0 < R.wait * 0.6) return;
+  R.picked = i; S = 'reveal';
+  guy.pose = 'point'; guy.dir = i; guy.pt = T;
+  cupFx[i].sq = 1;
+  SFX.tap();
+  later(130, () => resolve(i === R.light ? 'good' : 'bad'));
+}
+function timeLeft() { return R ? clamp(1 - (T - R.t0 - R.wait) / R.limit, 0, 1) : 1; }
+const GOOD_WORDS = [['アメリカン!!', 'うすっ!!'], ['めっちゃアメリカン!!', 'うすうす!!', 'シャバシャバ!!'], ['超アメリカン!!!', 'ほぼお湯!!', '見えてる!!'], ['神の目!!!', 'アメリカ大陸!!!', '自由の味!!!']];
+function resolve(res) {
+  R.res = res; R.rt = T;
+  const [x, y] = cupPos(res === 'good' ? R.light : (R.picked < 0 ? 1 - R.light : R.picked));
+  if (res === 'good') {
+    combo++; maxCombo = Math.max(maxCombo, combo);
+    const left = timeLeft();
+    const gain = Math.round((100 * level + 100 * level * left) * (1 + combo * 0.2));
+    score += gain;
+    hitstop = 0.07 + Math.min(0.08, combo * 0.008);
+    flash = 1; flashCol = '255,255,255';
+    shake = 14 + Math.min(20, combo * 2);
+    rayBoost = 4 + Math.min(6, combo);
+    hue = (hue + 47) % 360;
+    burst(x, y, Math.min(10, combo));
+    cupFx[R.light].jump = 1;
+    const tier = combo >= 15 ? 3 : combo >= 8 ? 2 : combo >= 3 ? 1 : 0;
+    pop(pick(GOOD_WORDS[tier]), L.w / 2, L.popY, L.portrait ? 92 : 104, { life: 1.1 });
+    pop(`+${gain}`, x, y + L.r * 0.9, 54, { kind: 'gold', life: 0.9, slam: false, vy: -120 });
+    if (combo >= 2) pop(`${combo} COMBO`, L.w / 2, L.subY, 56, { kind: 'pink', life: 0.9 });
+    if (left > 0.75 && level > 2) later(120, () => pop('はやっ!!', x, y + 40, 50, { kind: 'cyan', life: 0.8 }));
+    SFX.good(combo);
+    if (combo % 5 === 0) { SFX.big(); later(250, () => burst(L.w / 2, L.popY, 6)); }
+    guy.pose = 'joy'; guy.pt = T; guy.vy = -900 - Math.min(500, combo * 40); guy.spin = combo >= 5 ? (Math.random() < 0.5 ? -1 : 1) : 0;
+    later(1000, () => exitRound());
+  } else {
+    combo = 0; lives--;
+    hitstop = 0.18; flash = 1; flashCol = '120,0,20';
+    shake = 34; gloom = 1;
+    darkSplash(x, y, R.cols[res === 'bad' ? R.picked : 1 - R.light]);
+    pop(res === 'bad' ? '濃っ!!' : '冷めた!!', L.w / 2, L.popY, 130, { kind: 'bad', life: 1.3 });
+    SFX.bad();
+    guy.pose = 'fail'; guy.pt = T; guy.fallDir = Math.random() < 0.5 ? -1 : 1;
+    later(1400, () => lives > 0 ? exitRound() : gameOver());
+  }
+}
+function exitRound() { if (R) R.exit = T; later(160, newRound); }
+function gameOver() {
+  S = 'over'; overAt = T;
+  if (score > best) { best = score; newRecord = true; localStorage.setItem('meccha-american-best', best); }
+  SFX.over();
+  if (newRecord) later(700, () => { SFX.record(); burst(L.w / 2, L.h * 0.3, 8); flash = 0.7; flashCol = '255,255,255'; });
+}
+function rank(lv) {
+  return lv < 5 ? 'エスプレッソ級' : lv < 9 ? 'ブレンド級' : lv < 13 ? 'アメリカン級' : lv < 17 ? 'めっちゃアメリカン級' : lv < 21 ? 'ほぼお湯級' : '白湯の神';
+}
+
+// ---------- 入力 ----------
+function toLogical(e) { return [(e.clientX - OX) / SC, (e.clientY - OY) / SC]; }
+function cupAt(x, y) {
+  for (let i = 0; i < 2; i++) {
+    const [cx, cy] = cupPos(i);
+    if (Math.hypot(x - cx, (y - cy) / 0.85) < L.r * 1.3) return i;
+  }
+  return -1;
+}
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  audioInit();
+  const [x, y] = toLogical(e);
+  if (S === 'title') return startGame();
+  if (S === 'over') { if (T - overAt > 900) startGame(); return; }
+  if (S === 'play') { const i = cupAt(x, y); if (i >= 0) choose(i); }
+});
+cv.addEventListener('pointermove', e => {
+  if (e.pointerType !== 'mouse') return;
+  const [x, y] = toLogical(e);
+  hover = S === 'play' ? cupAt(x, y) : -1;
+});
+addEventListener('keydown', e => {
+  audioInit();
+  const k = e.key;
+  if (S === 'title' && (k === ' ' || k === 'Enter')) return startGame();
+  if (S === 'over' && (k === ' ' || k === 'Enter') && T - overAt > 900) return startGame();
+  if (S === 'play') {
+    if (k === 'ArrowLeft' || k === 'a' || k === 'A' || k === '1') choose(0);
+    if (k === 'ArrowRight' || k === 'd' || k === 'D' || k === '2') choose(1);
+  }
+});
+
+// ---------- 更新 ----------
+function update(dt) {
+  T += dt * 1000;
+  for (let i = jobs.length - 1; i >= 0; i--) if (T >= jobs[i].at) { const j = jobs[i]; jobs.splice(i, 1); j.fn(); }
+
+  if (S === 'play') {
+    const left = timeLeft();
+    if (T - R.t0 > R.wait && left <= 0) { R.picked = -2; S = 'reveal'; resolve('late'); }
+    else if (left < 0.35 && T - R.t0 > R.wait) {
+      const step = left < 0.15 ? 120 : 250;
+      if (T - R.lastTick > step) { R.lastTick = T; SFX.tick(left < 0.15); }
+      if (Math.random() < dt * 14) sweat();
+    }
+  }
+
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i]; p.t += dt;
+    if (p.t >= p.life) { parts.splice(i, 1); continue; }
+    const k = Math.exp(-p.drag * dt);
+    p.vx *= k; p.vy = p.vy * k + p.g * dt;
+    p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+  }
+  for (let i = rings.length - 1; i >= 0; i--) {
+    const r = rings[i]; r.t += dt; if (r.t >= r.life) { rings.splice(i, 1); continue; }
+    r.r += r.vr * dt * (1 - r.t / r.life);
+  }
+  for (let i = pops.length - 1; i >= 0; i--) { const p = pops[i]; p.t += dt; if (p.t >= p.life) pops.splice(i, 1); }
+  for (const c of cupFx) { c.sq = Math.max(0, c.sq - dt * 5); c.jump = Math.max(0, c.jump - dt * 2.2); }
+
+  shake *= Math.exp(-dt * 9); if (shake < 0.3) shake = 0;
+  flash = Math.max(0, flash - dt * 4.5);
+  gloom = Math.max(0, gloom - dt * 0.9);
+  rayBoost *= Math.exp(-dt * 2.5);
+  if (combo >= 10) hue = (hue + dt * 140) % 360;
+  shownScore += (score - shownScore) * Math.min(1, dt * 9);
+  if (Math.abs(score - shownScore) < 1) shownScore = score;
+
+  updateGuy(dt);
+}
+
+function updateGuy(dt) {
+  const g = guy, tm = T / 1000, k = 1 - Math.exp(-dt * 14);
+  let tLean = 0, tL = 0.25, tR = 0.25, tSq = 1 + Math.sin(tm * 4) * 0.025, tHead = 0, tRot = 0;
+  g.x = L.guy[0]; g.y = L.guy[1];
+  const shoulderY = g.y - 175 * L.guyS;
+  const aimAt = i => {
+    const [cx, cy] = cupPos(i), side = i ? 1 : -1;
+    const sx = g.x + side * 52 * L.guyS;
+    return Math.atan2(side * (cx - sx), cy - shoulderY);
+  };
+  if (S === 'title') {
+    const b = Math.floor(tm * 2.6) % 2;
+    tL = b ? 2.7 : 0.6; tR = b ? 0.6 : 2.7; tLean = b ? -0.12 : 0.12; tHead = -tLean;
+    if (g.jy === 0 && Math.random() < dt * 2.2) g.vy = -520;
+  } else if (g.pose === 'think' || g.pose === 'idle' || g.pose === 'getup') {
+    const look = Math.sin(tm * (R ? 3 + level * 0.15 : 2));
+    tHead = look * 0.18; tLean = look * 0.05;
+    tL = 0.3 + Math.max(0, -look) * 0.5; tR = 0.3 + Math.max(0, look) * 0.5;
+    if (S === 'play' && timeLeft() < 0.35) { tSq = 1 + Math.sin(tm * 40) * 0.03; tL = 2.4; tR = 2.4; tHead = Math.sin(tm * 30) * 0.12; }
+    if (g.pose === 'getup' && T - g.pt > 300) g.pose = 'think';
+  } else if (g.pose === 'point') {
+    const side = g.dir ? 1 : -1;
+    tLean = side * 0.22; tHead = side * 0.15; tSq = 0.86;
+    if (side < 0) { tL = aimAt(0); tR = 0.5; } else { tR = aimAt(1); tL = 0.5; }
+  } else if (g.pose === 'joy') {
+    tL = 2.8 + Math.sin(tm * 30) * 0.25; tR = 2.8 - Math.sin(tm * 30) * 0.25;
+    tSq = g.jy < 0 ? 1.12 : 0.8;
+  } else if (g.pose === 'fail') {
+    const t = (T - g.pt) / 1000;
+    tRot = g.fallDir * 1.45; tL = 2.2 + Math.sin(t * 20) * 0.4 * Math.max(0, 1 - t); tR = 2.0 - Math.sin(t * 22) * 0.4 * Math.max(0, 1 - t);
+    tSq = 0.95;
+  }
+  // 跳ぶ
+  g.vy += 2600 * dt; g.jy += g.vy * dt;
+  if (g.jy > 0) {
+    if (g.vy > 400) { g.sq = 0.7; if (S !== 'title') dust(g.x, g.y); }
+    g.jy = 0; g.vy = 0;
+  }
+  if (g.pose === 'joy' && g.spin && g.jy < 0) g.rot += g.spin * dt * 14;
+  else if (g.pose === 'fail') g.rot += (tRot - g.rot) * (1 - Math.exp(-dt * 9));
+  else { g.rot = ((g.rot + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI; g.rot += (0 - g.rot) * k; }
+  g.lean += (tLean - g.lean) * k; g.armL += (tL - g.armL) * k; g.armR += (tR - g.armR) * k;
+  g.sq += (tSq - g.sq) * (1 - Math.exp(-dt * 10)); g.head += (tHead - g.head) * k;
+}
+function dust(x, y) {
+  for (let i = 0; i < 8; i++) P({ x: x + rnd(-40, 40), y: y - 5, vx: rnd(-220, 220), vy: rnd(-90, -20), drag: 3, life: rnd(0.5, 0.9), type: 'puff', size: rnd(14, 26) });
+}
+
+// ---------- 描く ----------
+function drawBg() {
+  const w = CW, h = CH, cx = w / 2, cy = h * 0.42;
+  const tm = T / 1000;
+  const hh = hue;
+  ctx.fillStyle = `hsl(${hh},85%,${S === 'title' ? 52 : 48}%)`;
+  ctx.fillRect(0, 0, w, h);
+  // 回る集中線
+  ctx.save(); ctx.translate(cx, cy);
+  const rot = tm * (raySpeed + rayBoost * 0.25) + rayBoost * 0.1;
+  ctx.rotate(rot);
+  const n = 18, R0 = Math.hypot(w, h);
+  ctx.fillStyle = `hsl(${(hh + 30) % 360},100%,62%)`;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    ctx.beginPath(); ctx.moveTo(0, 0);
+    ctx.arc(0, 0, R0, a, a + Math.PI / n); ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+  // 周辺を暗く
+  const vg = ctx.createRadialGradient(cx, cy, Math.min(w, h) * 0.2, cx, cy, Math.max(w, h) * 0.75);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(30,0,20,0.55)');
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, w, h);
+}
+
+function rrect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function drawTable() {
+  const [x, y, w, h] = L.table;
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.3)'; rrect(x + 8, y + 16, w, h, 40); ctx.fill();
+  rrect(x, y, w, h, 40); ctx.clip();
+  ctx.fillStyle = '#fff7ee'; ctx.fillRect(x, y, w, h);
+  const s = 46; ctx.fillStyle = '#e8213f';
+  for (let j = 0; j * s < h; j++) for (let i = 0; i * s < w; i++) if ((i + j) % 2 === 0) ctx.fillRect(x + i * s, y + j * s, s, s);
+  const gr = ctx.createLinearGradient(0, y, 0, y + h);
+  gr.addColorStop(0, 'rgba(255,255,255,0.25)'); gr.addColorStop(1, 'rgba(0,0,0,0.2)');
+  ctx.fillStyle = gr; ctx.fillRect(x, y, w, h);
+  ctx.restore();
+  ctx.lineWidth = 8; ctx.strokeStyle = '#2a0f06'; rrect(x, y, w, h, 40); ctx.stroke();
+}
+
+function drawCup(i) {
+  if (!R && S !== 'title') return;
+  const [x0, y0] = S === 'title' ? L.cups[i] : cupPos(i);
+  const r = L.r;
+  let s = 1;
+  if (R && S !== 'title') {
+    const te = (T - R.t0 - i * 70) / 300;
+    s = te <= 0 ? 0 : te < 1 ? easeOutBack(te) : 1;
+    if (R.exit) s *= clamp(1 - (T - R.exit) / 150, 0, 1);
+  }
+  if (s <= 0.001) return;
+  const fx = cupFx[i];
+  const hov = hover === i && S === 'play' ? 1 : 0;
+  const jump = Math.sin(fx.jump * Math.PI) * 60;
+  const sx = s * (1 + fx.sq * 0.18 + hov * 0.05), sy = s * (1 - fx.sq * 0.18 + hov * 0.05);
+  const col = S === 'title' ? coffee(i ? 0.75 : 0.25) : R.cols[i];
+
+  ctx.save(); ctx.translate(x0, y0);
+  // 影
+  ctx.fillStyle = 'rgba(40,0,0,0.35)';
+  ctx.beginPath(); ctx.ellipse(10, r * 0.2, r * 1.3 * s, r * 1.0 * s, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.translate(0, -jump); ctx.scale(sx, sy);
+  // 当たりの光
+  if (R && R.res && i === R.light) {
+    const pulse = 0.6 + Math.sin(T / 60) * 0.4;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(0, 0, r * 0.8, 0, 0, r * 1.9);
+    g.addColorStop(0, `rgba(255,255,200,${0.7 * pulse})`); g.addColorStop(1, 'rgba(255,255,200,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r * 1.9, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  }
+  // 受け皿
+  ctx.lineWidth = 7; ctx.strokeStyle = '#2a0f06';
+  ctx.fillStyle = '#f4efe6';
+  ctx.beginPath(); ctx.ellipse(0, r * 0.05, r * 1.3, r * 1.08, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#ded6c8';
+  ctx.beginPath(); ctx.ellipse(0, r * 0.1, r * 1.05, r * 0.86, 0, 0, Math.PI * 2); ctx.fill();
+  // 取っ手
+  ctx.lineWidth = 7; ctx.fillStyle = '#ffffff';
+  rrect(r * 0.82, -r * 0.2, r * 0.5, r * 0.34, r * 0.17); ctx.fill(); ctx.stroke();
+  // カップ
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.ellipse(0, 0, r, r * 0.86, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = '#e8213f'; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.ellipse(0, 0, r * 0.9, r * 0.775, 0, 0, Math.PI * 2); ctx.stroke();
+  // コーヒー
+  ctx.fillStyle = col;
+  ctx.beginPath(); ctx.ellipse(0, 0, r * 0.8, r * 0.69, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.stroke();
+  // 表面の光（どちらのカップも同じ）
+  ctx.save(); ctx.beginPath(); ctx.ellipse(0, 0, r * 0.8, r * 0.69, 0, 0, Math.PI * 2); ctx.clip();
+  ctx.fillStyle = 'rgba(255,255,255,0.22)';
+  ctx.beginPath(); ctx.ellipse(-r * 0.32, -r * 0.3, r * 0.26, r * 0.1, -0.5, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  ctx.restore();
+
+  // 湯気（同じ形）
+  if (!R || !R.res) {
+    ctx.save(); ctx.translate(x0, y0 - jump);
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+    const tm = T / 1000;
+    for (let k = 0; k < 3; k++) {
+      const ox = (k - 1) * r * 0.32, ph = tm * 3 + k * 1.7;
+      ctx.globalAlpha = s * (0.5 + 0.5 * Math.sin(tm * 2 + k * 2));
+      ctx.beginPath();
+      for (let j = 0; j <= 12; j++) {
+        const yy = -r * 0.5 - j * r * 0.06, xx = ox + Math.sin(ph + j * 0.6) * 10;
+        j ? ctx.lineTo(xx, yy) : ctx.moveTo(xx, yy);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 答え合わせのしるし
+  if (R && R.res && S !== 'title') {
+    const t = clamp((T - R.rt) / 250, 0, 1);
+    if (i === R.light) {
+      const yy = y0 - r * 1.15 - jump;
+      label('うすい!', x0, yy, 46 * easeOutBack(t), '#fff', '#1e7bff');
+    } else {
+      label('こい', x0, y0 - r * 1.15, 40 * easeOutBack(t), '#fff', '#3a1206');
+    }
+  }
+}
+function label(txt, x, y, size, fill, back) {
+  if (size <= 1) return;
+  ctx.save(); ctx.font = `900 ${size}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const w = ctx.measureText(txt).width + size * 0.9;
+  ctx.fillStyle = back; ctx.strokeStyle = '#fff'; ctx.lineWidth = 5;
+  rrect(x - w / 2, y - size * 0.75, w, size * 1.5, size * 0.75); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = fill; ctx.fillText(txt, x, y + size * 0.04);
+  ctx.restore();
+}
+
+// キャラ: 顔のない白いぬいぐるみ。首がなく頭が大きく、体は洋なし形、手足は短く、頭のてっぺんに一房
+const PLUSH = '#fbf9f4', PLUSH_SH = '#e2dbcf', LINE = '#2a0f06';
+function limb(x1, y1, x2, y2, w) {
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = LINE; ctx.lineWidth = w + 8; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  ctx.strokeStyle = PLUSH; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  ctx.strokeStyle = PLUSH_SH; ctx.lineWidth = w * 0.35; ctx.beginPath(); ctx.moveTo(x1 + w * 0.18, y1); ctx.lineTo(x2 + w * 0.18, y2); ctx.stroke();
+}
+function plushFill(cx, cy, r) {
+  const g = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.4, r * 0.1, cx, cy, r * 1.1);
+  g.addColorStop(0, '#ffffff'); g.addColorStop(0.65, PLUSH); g.addColorStop(1, PLUSH_SH);
+  return g;
+}
+function drawGuy() {
+  const g = guy, s = L.guyS;
+  ctx.save();
+  // 床の影
+  const air = clamp(-g.jy / 300, 0, 1);
+  ctx.fillStyle = `rgba(40,0,10,${0.35 * (1 - air * 0.6)})`;
+  ctx.beginPath(); ctx.ellipse(g.x, g.y + 4, 85 * s * (1 - air * 0.4), 18 * s, 0, 0, Math.PI * 2); ctx.fill();
+
+  ctx.translate(g.x, g.y + g.jy);
+  ctx.scale(s, s);
+  // 転ぶときは足元、回るときは体の真ん中で回す
+  const pivot = g.pose === 'fail' ? 0 : -150;
+  ctx.translate(0, pivot); ctx.rotate(g.rot); ctx.translate(0, -pivot);
+  const sx = 1 + (1 - g.sq) * 0.6, sy = g.sq;
+  ctx.scale(sx, sy);
+  ctx.rotate(g.lean);
+
+  // 脚
+  limb(-24, -60, -28, -8, 38);
+  limb(24, -60, 28, -8, 38);
+  // 体（洋なし）
+  ctx.lineWidth = 8; ctx.strokeStyle = LINE;
+  ctx.fillStyle = plushFill(0, -115, 80);
+  ctx.beginPath();
+  ctx.moveTo(0, -195);
+  ctx.bezierCurveTo(52, -195, 62, -160, 70, -110);
+  ctx.bezierCurveTo(80, -55, 60, -40, 0, -40);
+  ctx.bezierCurveTo(-60, -40, -80, -55, -70, -110);
+  ctx.bezierCurveTo(-62, -160, -52, -195, 0, -195);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  // 縫い目
+  ctx.setLineDash([7, 9]); ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(80,50,30,0.35)';
+  ctx.beginPath(); ctx.moveTo(0, -185); ctx.lineTo(0, -48); ctx.stroke(); ctx.setLineDash([]);
+  // 腕
+  const arm = (side, a) => {
+    const sx0 = side * 54, sy0 = -170, len = 62;
+    limb(sx0, sy0, sx0 + side * Math.sin(a) * len, sy0 + Math.cos(a) * len, 34);
+  };
+  arm(-1, g.armL); arm(1, g.armR);
+  // 頭（首なし、大きめ、少し横長）
+  ctx.save(); ctx.translate(0, -238); ctx.rotate(g.head);
+  ctx.lineWidth = 8; ctx.strokeStyle = LINE;
+  // 一房
+  ctx.fillStyle = PLUSH;
+  ctx.beginPath(); ctx.moveTo(-10, -66); ctx.quadraticCurveTo(-4, -104, 26, -100); ctx.quadraticCurveTo(6, -90, 12, -64); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = plushFill(0, 0, 72);
+  ctx.beginPath(); ctx.ellipse(0, 0, 74, 68, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.setLineDash([7, 9]); ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(80,50,30,0.3)';
+  ctx.beginPath(); ctx.ellipse(0, 0, 74, 68, 0, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke(); ctx.setLineDash([]);
+  ctx.restore();
+  ctx.restore();
+}
+
+function drawParts(add) {
+  for (const p of parts) {
+    if (!!p.add !== add) continue;
+    const k = p.t / p.life, a = 1 - k;
+    if (p.type === 'glow') {
+      const r = p.size * (0.5 + k * 0.8);
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+      g.addColorStop(0, `rgba(${p.col},${a})`); g.addColorStop(1, `rgba(${p.col},0)`);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+    } else if (p.type === 'spark') {
+      const sp = Math.hypot(p.vx, p.vy), len = Math.min(90, sp * 0.05) + 2;
+      ctx.strokeStyle = `rgba(${p.col},${a})`; ctx.lineWidth = p.size * (1 - k * 0.5); ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx / (sp || 1) * len, p.y - p.vy / (sp || 1) * len); ctx.stroke();
+    } else if (p.type === 'star') {
+      const tw = Math.sin(k * Math.PI), r = p.size * tw;
+      ctx.fillStyle = `rgba(${p.col},${tw})`;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) { const ang = i * Math.PI / 4, rr = i % 2 ? r * 0.18 : r; ctx.lineTo(p.x + Math.cos(ang) * rr, p.y + Math.sin(ang) * rr); }
+      ctx.closePath(); ctx.fill();
+    } else if (p.type === 'conf') {
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.scale(1, Math.cos(p.rot * 1.7));
+      ctx.globalAlpha = Math.min(1, a * 3); ctx.fillStyle = p.col;
+      ctx.fillRect(-p.size / 2, -p.size * 0.3, p.size, p.size * 0.6); ctx.restore();
+    } else if (p.type === 'drop' || p.type === 'sweat') {
+      ctx.globalAlpha = Math.min(1, a * 2.5); ctx.fillStyle = p.col;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.size * (1 - k * 0.3), 0, Math.PI * 2); ctx.fill();
+      if (p.type === 'sweat') { ctx.strokeStyle = '#2a0f06'; ctx.lineWidth = 2; ctx.stroke(); }
+      ctx.globalAlpha = 1;
+    } else if (p.type === 'steam' || p.type === 'puff' || p.type === 'smoke') {
+      const r = p.size * (0.6 + k * 0.9);
+      const c = p.type === 'smoke' ? '40,20,10' : '255,255,255';
+      const g = ctx.createRadialGradient(p.x, p.y - r * 0.3, 0, p.x, p.y, r);
+      g.addColorStop(0, `rgba(${c},${0.55 * a})`); g.addColorStop(1, `rgba(${c},0)`);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+function drawRings() {
+  for (const r of rings) {
+    const a = 1 - r.t / r.life;
+    ctx.strokeStyle = `rgba(${r.col},${a})`; ctx.lineWidth = r.w * a;
+    ctx.beginPath(); ctx.ellipse(r.x, r.y, r.r, r.r * 0.85, 0, 0, Math.PI * 2); ctx.stroke();
+  }
+}
+
+function fancyText(txt, x, y, size, kind, alpha = 1, scale = 1) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale);
+  ctx.globalAlpha = alpha;
+  ctx.font = `900 ${size}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  let w = ctx.measureText(txt).width;
+  const maxW = L.w * 0.94;
+  if (w > maxW) { const f = maxW / w; ctx.scale(f, f); w = maxW / f; }
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#2a0f06'; ctx.lineWidth = size * 0.3; ctx.strokeText(txt, 0, size * 0.08);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = size * 0.16; ctx.strokeText(txt, 0, 0);
+  let fill;
+  if (kind === 'rainbow') {
+    fill = ctx.createLinearGradient(-w / 2, 0, w / 2, 0);
+    const off = (T / 6) % 360;
+    for (let i = 0; i <= 6; i++) fill.addColorStop(i / 6, `hsl(${(off + i * 60) % 360},100%,55%)`);
+  } else if (kind === 'gold') {
+    fill = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
+    fill.addColorStop(0, '#fff8a0'); fill.addColorStop(0.5, '#ffc400'); fill.addColorStop(1, '#ff7a00');
+  } else if (kind === 'pink') {
+    fill = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
+    fill.addColorStop(0, '#ffb3d9'); fill.addColorStop(1, '#ff1f7a');
+  } else if (kind === 'cyan') {
+    fill = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
+    fill.addColorStop(0, '#d0ffff'); fill.addColorStop(1, '#00a8ff');
+  } else if (kind === 'bad') {
+    fill = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
+    fill.addColorStop(0, '#7a3a1a'); fill.addColorStop(1, '#1a0803');
+  } else fill = kind;
+  ctx.fillStyle = fill; ctx.fillText(txt, 0, 0);
+  ctx.restore();
+}
+function drawPops() {
+  for (const p of pops) {
+    const k = p.t / p.life;
+    let sc = 1, y = p.y + (p.vy || 0) * p.t, a = 1;
+    if (p.slam) { const t = clamp(p.t / 0.14, 0, 1); sc = lerp(2.6, 1, easeOutBack(t)); a = Math.min(1, p.t / 0.05); }
+    else sc = easeOutBack(clamp(p.t / 0.18, 0, 1));
+    if (k > 0.7) { a *= 1 - (k - 0.7) / 0.3; y -= (k - 0.7) * 120; }
+    const wob = p.kind === 'bad' ? Math.sin(p.t * 50) * 6 * (1 - k) : 0;
+    fancyText(p.txt, p.x + wob, y, p.size, p.kind, a, sc);
+  }
+}
+
+function drawHud() {
+  const y = L.hudY, w = L.w;
+  // スコア
+  fancyText(String(Math.round(shownScore)), w / 2, y, L.portrait ? 74 : 64, 'gold', 1, 1 + Math.min(0.25, (score - shownScore) / 3000));
+  // レベル
+  ctx.save();
+  ctx.font = `900 34px ${FONT}`; ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left'; ctx.lineJoin = 'round';
+  const lv = `LV ${level}`;
+  ctx.strokeStyle = '#2a0f06'; ctx.lineWidth = 10; ctx.strokeText(lv, 28, y);
+  ctx.fillStyle = '#fff'; ctx.fillText(lv, 28, y);
+  ctx.restore();
+  // 残り（カップ）
+  for (let i = 0; i < 3; i++) {
+    const cx = w - 40 - i * 46, on = i < lives;
+    ctx.save(); ctx.translate(cx, y);
+    ctx.lineWidth = 5; ctx.strokeStyle = '#2a0f06';
+    ctx.fillStyle = on ? '#fff' : '#3a1206';
+    ctx.beginPath(); ctx.arc(0, 0, 17, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    if (on) { ctx.fillStyle = coffee(0.7); ctx.beginPath(); ctx.arc(0, 0, 11, 0, Math.PI * 2); ctx.fill(); }
+    else { ctx.strokeStyle = '#ff2040'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(-8, -8); ctx.lineTo(8, 8); ctx.moveTo(8, -8); ctx.lineTo(-8, 8); ctx.stroke(); }
+    ctx.restore();
+  }
+  // コンボ
+  if (combo >= 3) {
+    const b = 1 + Math.sin(T / 70) * 0.06;
+    fancyText(combo >= 10 ? `FEVER ×${combo}` : `×${combo}`, w / 2, y + (L.portrait ? 62 : 50), 34, combo >= 10 ? 'rainbow' : 'pink', 1, b);
+  }
+  // 時間
+  if (R && (S === 'play' || S === 'reveal')) {
+    const left = R.res ? (R.leftAt ??= timeLeft()) : timeLeft();
+    const bw = w * (L.portrait ? 0.86 : 0.6), bx = (w - bw) / 2, by = L.timerY, bh = 26;
+    ctx.save();
+    ctx.fillStyle = 'rgba(30,0,10,0.55)'; rrect(bx - 5, by - 5, bw + 10, bh + 10, 18); ctx.fill();
+    const col = left > 0.5 ? '#5cff6a' : left > 0.25 ? '#ffd400' : (Math.floor(T / 80) % 2 ? '#ff2040' : '#ffffff');
+    if (left > 0) { ctx.fillStyle = col; rrect(bx, by, Math.max(bh, bw * left), bh, 13); ctx.fill(); }
+    ctx.fillStyle = 'rgba(255,255,255,0.45)'; rrect(bx + 6, by + 4, Math.max(0, bw * left - 12), 7, 4); ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawTitle() {
+  const w = L.w, tm = T / 1000;
+  const t1 = 'めっちゃ', t2 = 'アメリカン';
+  const yy = L.portrait ? 190 : 130;
+  const row = (txt, y, size, d) => {
+    ctx.save();
+    ctx.font = `900 ${size}px ${FONT}`;
+    const chars = [...txt];
+    const ws = chars.map(c => ctx.measureText(c).width), total = ws.reduce((a, b) => a + b, 0);
+    let x = w / 2 - total / 2;
+    chars.forEach((c, i) => {
+      const bob = Math.sin(tm * 6 + i * 0.7 + d) * 14;
+      const sc = 1 + Math.max(0, Math.sin(tm * 6 + i * 0.7 + d)) * 0.12;
+      fancyText(c, x + ws[i] / 2, y + bob, size, `hsl(${(tm * 120 + i * 40 + d * 60) % 360},100%,58%)`, 1, sc);
+      x += ws[i];
+    });
+    ctx.restore();
+  };
+  row(t1, yy, L.portrait ? 110 : 96, 0);
+  row(t2, yy + (L.portrait ? 135 : 110), L.portrait ? 128 : 120, 2);
+  if (best > 0) fancyText(`BEST ${best}`, w / 2, L.cups[0][1] + L.r * 1.55, 40, 'gold');
+  const blink = Math.floor(tm * 3) % 2 === 0;
+  if (blink) fancyText('うすいほうをタップ!', w / 2, L.portrait ? L.popY : L.h - 36, 46, '#ffffff');
+}
+function drawOver() {
+  const w = L.w, h = L.h, t = (T - overAt) / 1000;
+  ctx.save(); ctx.fillStyle = `rgba(20,4,0,${Math.min(0.6, t * 1.5)})`;
+  ctx.fillRect(-OX / SC, -OY / SC, CW / SC, CH / SC); ctx.restore();
+  const step = (d, f) => { const k = clamp((t - d) / 0.25, 0, 1); if (k > 0) f(easeOutBack(k)); };
+  const top = L.portrait ? 300 : 150;
+  step(0.05, s => fancyText('GAME OVER', w / 2, top, 92, 'rainbow', 1, s));
+  step(0.3, s => fancyText(rank(level), w / 2, top + 120, 64, 'gold', 1, s));
+  step(0.5, s => fancyText(`LV ${level}　最大 ${maxCombo} COMBO`, w / 2, top + 210, 38, '#ffffff', 1, s));
+  step(0.7, s => fancyText(String(score), w / 2, top + 320, 120, 'gold', 1, s));
+  step(0.9, s => fancyText(newRecord ? 'NEW RECORD!!' : `BEST ${best}`, w / 2, top + 430, newRecord ? 70 : 44, newRecord ? 'rainbow' : '#ffffff', 1, s * (newRecord ? 1 + Math.sin(T / 90) * 0.06 : 1)));
+  if (t > 0.9 && Math.floor(T / 400) % 2 === 0) fancyText('タップでもう一杯', w / 2, L.portrait ? h - 120 : h - 60, 48, '#ffffff');
+}
+
+function draw() {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  drawBg();
+  let sx = 0, sy = 0;
+  if (shake) { sx = rnd(-shake, shake); sy = rnd(-shake, shake); }
+  ctx.setTransform(DPR * SC, 0, 0, DPR * SC, DPR * (OX + sx), DPR * (OY + sy));
+
+  drawTable();
+  drawCup(0); drawCup(1);
+  // レベル 10 から: 片側が暗い明かり
+  if (R && R.shade && S !== 'title' && !R.res) {
+    const [x, y, w, h] = L.table;
+    const g = ctx.createLinearGradient(x, 0, x + w, 0);
+    const a = Math.abs(R.shade), dark = `rgba(20,0,30,${a})`, clear = 'rgba(20,0,30,0)';
+    g.addColorStop(0, R.shade < 0 ? dark : clear); g.addColorStop(1, R.shade < 0 ? clear : dark);
+    ctx.fillStyle = g; ctx.fillRect(x - 60, y - 80, w + 120, h + 160);
+  }
+  drawGuy();
+  drawRings();
+  drawParts(false);
+  ctx.globalCompositeOperation = 'lighter'; drawParts(true); ctx.globalCompositeOperation = 'source-over';
+
+  if (S === 'title') drawTitle();
+  else drawHud();
+  drawPops();
+  if (S === 'over') drawOver();
+
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (gloom > 0) { ctx.fillStyle = `rgba(30,5,0,${gloom * 0.45})`; ctx.fillRect(0, 0, CW, CH); }
+  if (flash > 0) {
+    // 決めのコマは強く、あとは早めに抜く
+    ctx.fillStyle = `rgba(${flashCol},${flash > 0.85 ? 0.9 : flash * 0.5})`; ctx.fillRect(0, 0, CW, CH);
+  }
+}
+
+function frame(now) {
+  const dt = Math.min(0.05, (now - (last || now)) / 1000); last = now;
+  if (hitstop > 0) { hitstop -= dt; if (S === 'title') update(dt); }
+  else update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
